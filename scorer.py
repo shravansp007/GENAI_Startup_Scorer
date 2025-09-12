@@ -1,20 +1,16 @@
-import numpy as np
-import random
+# scorer.py
+from __future__ import annotations
+import pandas as pd
+from model import IdeaScorer  # Uses Claude via AWS Bedrock under the hood
 
-def score_startup(pitch_text, dataset):
-    """
-    Dummy scoring using random + heuristics (can be replaced with ML later).
-    """
-    risk = random.uniform(0, 100)
-    innovation = random.uniform(0, 100)
-    feasibility = random.uniform(0, 100)
+class Scorer:
+    """Thin facade to keep backwards-compatibility with code that imports Scorer."""
+    def __init__(self, dataset: pd.DataFrame | None = None):
+        self._scorer = IdeaScorer(dataset)
 
-    # Competitor analysis: simple keyword match from dataset
-    competitors = dataset[dataset['idea'].str.contains("AI", case=False, na=False)].sample(3)
+    def score(self, idea_text: str) -> dict:
+        return self._scorer.score(idea_text)
 
-    return {
-        "risk": round(risk, 2),
-        "innovation": round(innovation, 2),
-        "feasibility": round(feasibility, 2),
-        "competitors": competitors['idea'].tolist()
-    }
+def get_scorer(dataset: pd.DataFrame | None = None) -> Scorer:
+    """Factory used by apps that expect get_scorer()."""
+    return Scorer(dataset)
