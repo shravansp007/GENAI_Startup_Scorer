@@ -1,75 +1,73 @@
-# # app.py
-# import streamlit as st
-# import pandas as pd
-# from s3_loader import load_dataset_from_s3  # optional; if you use S3
-# from model import IdeaScorer
-# import config  # if you have project-level constants; safe to keep
-
-# st.set_page_config(page_title="AI Startup Idea Scorer", layout="wide")
-
-# @st.cache_data
-# def get_dataset():
-#     """
-#     Optional: Try to load a dataset from S3; fall back to a local CSV.
-#     The dataset is not required for Claude scoring but you may keep it for future use.
-#     """
-#     try:
-#         return load_dataset_from_s3()  # loads from S3
-#     except Exception as e:
-#         st.warning(f"⚠️ Could not load from S3 ({e}), using local CSV if present.")
-#         try:
-#             return pd.read_csv("startup_idea_dataset.csv")
-#         except Exception:
-#             return pd.DataFrame()
-
-# @st.cache_resource
-# def get_scorer(df: pd.DataFrame):
-#     # Dataset is not used by the Claude-based scorer, but we pass it for API compatibility.
-#     return IdeaScorer(df)
-
-# st.title("🚀 AI-Driven Startup Idea Scorer")
-# st.markdown("Aligned with **United Nations Sustainable Development Goals (SDGs)** 🌍")
-
-# dataset = get_dataset()
-# scorer = get_scorer(dataset)
-
-# pitch = st.text_area("✍️ Enter your startup pitch:", height=180, placeholder="Describe your idea in 4–8 sentences…")
-
-# analyze = st.button("Analyze Idea", type="primary")
-
-# if analyze:
-#     idea = (pitch or "").strip()
-#     if not idea:
-#         st.warning("Please enter your startup pitch above.")
-#     else:
-#         with st.spinner("🔍 Analyzing your idea with Claude…"):
-#             results = scorer.score(idea)
-
-#         st.subheader("📊 Analysis Results")
-#         st.markdown(f"**🏷️ Domain (LLM guess):** {results.get('domain')}")
-#         st.markdown(f"**✨ Innovation Potential:** {results.get('innovation')}")
-#         st.markdown(f"**⚠️ Risk Factors:** {results.get('risk')}")
-#         st.markdown(f"**🤝 Competitor Landscape:** {results.get('competitors')}")
-#         st.markdown(f"**📈 Feasibility Score:** {results.get('score')}/100")
-
-#         sdgs = results.get("sdgs") or []
-#         if sdgs:
-#             st.markdown(f"**🌍 SDG Alignment:** {', '.join(sdgs)}")
-
-#         st.subheader("📝 Explanation (from Claude)")
-#         st.write(results.get("explanation"))
-
-#         # Optional: debug/raw JSON (toggle)
-#         with st.expander("Show raw JSON"):
-#             st.json(results)
-
 import streamlit as st
 import pandas as pd
 from s3_loader import load_dataset_from_s3
 from model import IdeaScorer
 
 # =======================
-# Load dataset (optional)
+# Helpers
+# =======================
+SDG_MAP = {
+    "no poverty": 1,
+    "zero hunger": 2,
+    "good health and well-being": 3,
+    "quality education": 4,
+    "gender equality": 5,
+    "clean water and sanitation": 6,
+    "affordable and clean energy": 7,
+    "decent work and economic growth": 8,
+    "industry, innovation and infrastructure": 9,
+    "reduced inequalities": 10,
+    "sustainable cities and communities": 11,
+    "responsible consumption and production": 12,
+    "climate action": 13,
+    "life below water": 14,
+    "life on land": 15,
+    "peace, justice and strong institutions": 16,
+    "partnerships for the goals": 17,
+}
+
+def _normalize_sdgs(raw):
+    """Return clean list of 'SDG <num> – <name>' strings regardless of Claude's format."""
+    if raw is None:
+        return []
+    # Flatten to list of strings
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, list):
+        items = []
+        for r in raw:
+            if isinstance(r, str):
+                items.append(r)
+            elif isinstance(r, dict):
+                for v in r.values():
+                    items.append(str(v))
+            else:
+                items.append(str(r))
+    else:
+        items = [str(raw)]
+
+    cleaned = []
+    seen = set()
+    for item in items:
+        name = item.strip()
+        if not name:
+            continue
+        low = name.lower()
+        # Try to map to known SDG number
+        matched = None
+        for k, num in SDG_MAP.items():
+            if k in low:
+                matched = f"SDG {num} – {k.title()}"
+                break
+        if not matched:
+            matched = name  # fallback if Claude gives custom text
+        if matched not in seen:
+            seen.add(matched)
+            cleaned.append(matched)
+    return cleaned
+
+# =======================
+# Caching
 # =======================
 @st.cache_data
 def get_dataset():
@@ -83,58 +81,102 @@ def get_dataset():
             st.warning("⚠️ Local CSV 'startup_idea_dataset.csv' not found either.")
             return pd.DataFrame()
 
+@st.cache_resource
+def get_scorer(df: pd.DataFrame):
+    return IdeaScorer(df)
+
 # =======================
-# App config and UI setup
+# Page config & header
 # =======================
 st.set_page_config(page_title="AI Startup Idea Scorer", layout="wide")
-
 st.title("🚀 AI-Driven Startup Idea Scorer")
 st.markdown("Aligned with **United Nations Sustainable Development Goals (SDGs)** 🌍")
 
-dataset = get_dataset()  # Currently not used for analysis, but could be shown later
-scorer = IdeaScorer(dataset)
+dataset = get_dataset()
+scorer = get_scorer(dataset)
 
 # =======================
-# Input
+# Input: submit on Enter
 # =======================
-pitch = st.text_area("✍️ Enter your startup pitch:")
+st.markdown("**Type your startup pitch below and press Enter to analyze.**  \n(Use Shift+Enter for a new line.)")
+pitch = st.chat_input("Enter your startup pitch…")
 
-# =======================
-# Analysis button
-# =======================
-if st.button("Analyze Idea"):
-    idea = (pitch or "").strip()
-    if not idea:
-        st.warning("⚠️ Please enter your startup pitch above.")
+if pitch:
+    with st.spinner("🔍 Analyzing your idea with Claude…"):
+        results = scorer.score(pitch.strip())
+
+    # =======================
+    # Display Results
+    # =======================
+    st.subheader("📊 Analysis Results")
+    st.markdown(f"**🏷 Domain:** {results.get('domain','—')}")
+    st.markdown(f"**✨ Innovation Potential:** {results.get('innovation','—')}")
+    st.markdown(f"**⚠️ Risk Factors:** {results.get('risk','—')}")
+    st.markdown(f"**🤝 Competitor Analysis:** {results.get('competitors','—')}")
+    st.markdown(f"**📈 Feasibility Score:** {results.get('score',0)}/100")
+
+    # --- ✅ SDGs now always show number + name ---
+    sdgs_list = _normalize_sdgs(results.get("sdgs"))
+    if sdgs_list:
+        st.markdown(f"**🌍 Relevant SDGs ({len(sdgs_list)} detected):** " + ", ".join(sdgs_list))
     else:
-        with st.spinner("🔍 Analyzing your idea... please wait"):
-            results = scorer.score(idea)
+        st.markdown("**🌍 Relevant SDGs (0 detected):** —")
 
-        # =======================
-        # Display Results
-        # =======================
-        st.subheader("📊 Analysis Results")
-        st.markdown(f"**🏷 Domain:** {results['domain']}")
-        st.markdown(f"**✨ Innovation Potential:** {results['innovation']}")
-        st.markdown(f"**⚠️ Risk Factors:** {results['risk']}")
-        st.markdown(f"**🏆 Competitor Analysis:** {results['competitors']}")
-        st.markdown(f"**📈 Feasibility Score:** {results['score']}/100")
+    st.subheader("📝 AI Explanation")
+    st.write(results.get("explanation","—"))
 
-        if results.get("sdgs"):
-            st.markdown("**🌍 Relevant SDGs:** " + ", ".join(results["sdgs"]))
+    # =======================
+    # Interactive Subscores
+    # =======================
+    subs = results.get("subscores", {})
+    if subs:
+        st.subheader("📌 Subscores Breakdown")
 
-        st.subheader("📝 AI Explanation")
-        st.write(results["explanation"])
+        MAX = {
+            "innovation_score": 25,
+            "market_score": 25,
+            "feasibility_score": 25,
+            "traction_score": 10,
+            "regulatory_risk": 15,
+        }
+        LABEL = {
+            "innovation_score": "Innovation",
+            "market_score": "Market Need",
+            "feasibility_score": "Feasibility",
+            "traction_score": "Traction",
+            "regulatory_risk": "Regulatory Risk",
+        }
+        ICON = {
+            "innovation_score": "💡",
+            "market_score": "📊",
+            "feasibility_score": "🛠️",
+            "traction_score": "🚀",
+            "regulatory_risk": "⚖️",
+        }
 
-        # Optional: show subscores (can be hidden if you don’t want judges to see breakdown)
-        subs = results.get("subscores", {})
-        if subs:
-            st.subheader("📌 Subscores Breakdown")
-            st.write(subs)
+        row1 = st.columns(3)
+        row2 = st.columns(2)
+
+        def render_bar(col, key):
+            val = int(subs.get(key, 0))
+            cap = MAX[key]
+            pct = max(0, min(100, int((val / cap) * 100))) if cap else 0
+            with col:
+                st.markdown(f"**{ICON[key]} {LABEL[key]}**")
+                if key == "regulatory_risk":
+                    st.caption("Lower is better (0–15)")
+                else:
+                    st.caption(f"0–{cap}")
+                st.progress(pct, text=f"{val} / {cap}")
+
+        render_bar(row1[0], "innovation_score")
+        render_bar(row1[1], "market_score")
+        render_bar(row1[2], "feasibility_score")
+        render_bar(row2[0], "traction_score")
+        render_bar(row2[1], "regulatory_risk")
 
 # =======================
-# Footer / instructions
+# Footer
 # =======================
 st.divider()
 st.caption("⚡ Powered by Claude 3 Sonnet via AWS Bedrock")
-
